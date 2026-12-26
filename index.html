@@ -298,7 +298,13 @@ select.form-input{cursor:pointer;}
 <!-- PAS FACILE EN CE MOMENT -->
 <div class="page" id="page-moment">
   <div class="page-title">Pas facile en ce moment ♠</div>
-  <div class="page-sub" id="momentSub">Perdant du mois — % de chance de perdre sur les parties du mois.</div>
+  <div class="page-sub">% de chance de perdre — choisir un mois pour voir le classement.</div>
+  <div class="filter-bar" style="margin-bottom:20px;">
+    <select id="momentMoisSelect" class="form-input" style="width:auto;" onchange="loadMoment()">
+    </select>
+    <select id="momentAnneeSelect" class="form-input" style="width:auto;" onchange="loadMomentAnnee()">
+    </select>
+  </div>
   <div class="ranking-wrap" id="rankingMoment"><div class="loading"><div class="spinner"></div>Chargement...</div></div>
 </div>
 
@@ -405,6 +411,17 @@ select.form-input{cursor:pointer;}
       ♠ Le perdant est détecté automatiquement — le score le plus haut au-dessus de 500.
       <small>Si un joueur est en dessous de 0 et qu'un autre dépasse 500 → ×2 défaites pour le perdant.</small>
     </div>
+    <div class="form-group">
+      <label class="form-label">📸 Photo du perdant <span style="color:var(--muted);font-size:10px;">(optionnel — s'affichera dans les scores)</span></label>
+      <div class="photo-zone">
+        <input type="file" accept="image/*" id="perdantPhotoInput" onchange="handlePerdantPhoto(this)"/>
+        <img class="photo-preview-img" id="perdantPhotoPreview" src="" alt=""/>
+        <div id="perdantPhotoPrompt">
+          <div style="font-size:28px;color:var(--muted);margin-bottom:6px;">📸</div>
+          <div style="font-size:13px;color:var(--muted);">Photo du perdant (optionnel)</div>
+        </div>
+      </div>
+    </div>
     <button class="btn-submit" id="btn-valider" onclick="validerPartie()">Valider la partie</button>
   </div>
 </div>
@@ -452,6 +469,7 @@ let allJoueurs = [];
 let allParties = [];
 let selectedPhoto = null;
 let editSelectedPhoto = null;
+let perdantPhoto = null;
 let isAdmin = false;
 let currentRulesText = '';
 let partieToDelete = null;
@@ -473,6 +491,7 @@ function showPage(id) {
   if (id === 'joueurs') resetJoueursView();
   if (id === 'nouvelle') loadNewGameForm();
   if (id === 'regles') loadRules();
+  if (id === 'moment') { if(allParties.length) initMomentFilters(); loadMoment(); }
   if (id === 'historique') { initHistoriqueFilters(); loadHistorique(); }
   window.scrollTo(0, 0);
 }
@@ -548,6 +567,9 @@ async function confirmDeletePartie() {
   // Récupère toutes les parties sauf celle-là
   const autresParties = allParties.filter(p => p.id !== id);
 
+  const { data: supprimees, error } = await sb.from('parties').delete().eq('id', id).select();
+  if (error || !supprimees || !supprimees.length) { toast('Suppression refusée par Supabase.', 'error'); return; }
+
   for (const jid of joueursConcernes) {
     const partiesJoueur = autresParties.filter(p => (p.joueurs_ids||[]).includes(jid));
     const partiesJouees = partiesJoueur.length;
@@ -558,8 +580,6 @@ async function confirmDeletePartie() {
     await sb.from('joueurs').update({ parties_jouees: partiesJouees, parties_perdues: partiesPerdues }).eq('id', jid);
   }
 
-  const { error } = await sb.from('parties').delete().eq('id', id);
-  if (error) { toast('Erreur suppression : ' + error.message, 'error'); return; }
   toast('Partie supprimée et stats recalculées.');
   allParties = [];
   allJoueurs = [];
@@ -576,18 +596,24 @@ function openScoresModal(partieId) {
   document.getElementById('scoresModalTitle').textContent = `Scores — ${dateStr}`;
   document.getElementById('scoresModalDate').textContent = `${(p.joueurs_ids||[]).length} joueurs`;
 
+  // Photo du perdant
+  const photoHtml = p.perdant_photo_url
+    ? '<div style="text-align:center;margin-bottom:16px;"><img src="' + p.perdant_photo_url + '" alt="perdant" style="width:90px;height:90px;object-fit:cover;border-radius:50%;border:2px solid var(--red-light);"/><div style="font-size:11px;color:#E05567;margin-top:6px;">♠ Le perdant</div></div>'
+    : '';
+
   const rows = Object.entries(p.scores).map(([jid, score]) => {
     const j = allJoueurs.find(x => x.id === jid);
     const alias = j ? j.alias : '?';
     const isLoser = p.perdant_id === jid;
     const col = score >= 500 ? '#E05567' : score < 0 ? 'var(--green-light)' : 'var(--text)';
-    const loserMark = isLoser ? (p.double_defaite ? ' ×2 ♠' : ' ♠') : '';
-    return `<div class="score-detail-row">
-      <div class="score-detail-name">${alias}${isLoser ? ` <span style="font-size:10px;color:#E05567;">(perdant${p.double_defaite ? ' ×2' : ''})</span>` : ''}</div>
-      <div class="score-detail-val" style="color:${col};">${score}${loserMark}</div>
-    </div>`;
+    const loserSuffix = isLoser ? (p.double_defaite ? ' ×2 ♠' : ' ♠') : '';
+    const loserLabel = isLoser ? '<span style="font-size:10px;color:#E05567;">(perdant' + (p.double_defaite ? ' ×2' : '') + ')</span>' : '';
+    return '<div class="score-detail-row">'
+      + '<div class="score-detail-name">' + alias + ' ' + loserLabel + '</div>'
+      + '<div class="score-detail-val" style="color:' + col + ';">' + score + loserSuffix + '</div>'
+      + '</div>';
   }).join('');
-  document.getElementById('scoresModalContent').innerHTML = rows;
+  document.getElementById('scoresModalContent').innerHTML = photoHtml + rows;
   document.getElementById('scoresModal').classList.add('show');
 }
 function closeScoresModal() { document.getElementById('scoresModal').classList.remove('show'); }
@@ -674,31 +700,63 @@ async function loadPupuce() {
   document.getElementById('unclassifiedPupuce').innerHTML = nonclasses.length
     ? `<div class="unclassified-note">⏳ Non classés (moins de 5 parties) : ${nonclasses.map(j=>j.alias).join(', ')}</div>` : '';
 }
+const MOIS_NOMS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+function initMomentFilters() {
+  const selMois = document.getElementById('momentMoisSelect');
+  const selAnnee = document.getElementById('momentAnneeSelect');
+  if (!selAnnee || !selMois) return;
+  const now = new Date();
+  // Années disponibles depuis les parties
+  const annees = allParties.length
+    ? [...new Set(allParties.map(p => new Date(p.date).getFullYear()))].sort((a,b)=>b-a)
+    : [now.getFullYear()];
+  const curYear = parseInt(selAnnee.value) || now.getFullYear();
+  // Remplir années si vide
+  if (!selAnnee.options.length || selAnnee.dataset.built !== '1') {
+    selAnnee.innerHTML = annees.map(a => `<option value="${a}"${a===now.getFullYear()?' selected':''}>${a}</option>`).join('');
+    selAnnee.dataset.built = '1';
+  }
+  // Remplir mois
+  if (!selMois.options.length) selMois.innerHTML = MOIS_NOMS.map((n,i) => `<option value="${i}"${i===now.getMonth()?' selected':''}>${n}</option>`).join('');
+}
+function loadMomentAnnee() {
+  // Reset mois selection quand l'année change
+  const now = new Date();
+  document.getElementById('momentMoisSelect').value = now.getMonth();
+  loadMoment();
+}
 async function loadMoment() {
   const joueurs = await loadJoueurs();
-  const now = new Date();
-  const debut = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-  const { data: pm } = await sb.from('parties').select('*').gte('date', debut);
-  const mois = now.toLocaleDateString('fr-FR', {month:'long', year:'numeric'});
-  document.getElementById('momentSub').textContent = `Perdant du mois de ${mois} — % de chance de perdre sur les parties du mois uniquement.`;
+  if (!allParties.length) await loadAllParties();
+  initMomentFilters();
+  const selMois = document.getElementById('momentMoisSelect');
+  const selAnnee = document.getElementById('momentAnneeSelect');
+  const targetMois = selMois ? parseInt(selMois.value) : new Date().getMonth();
+  const targetAnnee = selAnnee ? parseInt(selAnnee.value) : new Date().getFullYear();
+  const debut = new Date(targetAnnee, targetMois, 1).toISOString();
+  const fin = new Date(targetAnnee, targetMois + 1, 0, 23, 59, 59).toISOString();
+  const pm = allParties.filter(p => p.date >= debut && p.date <= fin);
+  const moisLabel = `${MOIS_NOMS[targetMois]} ${targetAnnee}`;
+  const isCurrentMonth = targetMois === new Date().getMonth() && targetAnnee === new Date().getFullYear();
   const stats = {};
   joueurs.forEach(j => stats[j.id] = {joueur:j, parties:0, defaites:0});
-  (pm||[]).forEach(p => {
+  pm.forEach(p => {
     (p.joueurs_ids||[]).forEach(id => { if(stats[id]) stats[id].parties++; });
     if (p.perdant_id && stats[p.perdant_id]) stats[p.perdant_id].defaites += p.double_defaite ? 2 : 1;
   });
   const classes = Object.values(stats).filter(s => s.parties > 0).sort((a,b) => (b.defaites/b.parties)-(a.defaites/a.parties));
   const rows = classes.map((s,i) => {
     const pct = ((s.defaites/s.parties)*100).toFixed(1);
+    const crown = i===0 ? `<span class="badge-crown">${isCurrentMonth?'CE MOIS':moisLabel.toUpperCase()}</span>` : '';
     return `<div class="rank-row" onclick="goProfile('${s.joueur.id}')">
       ${rankNum(i)}${makeAvatar(s.joueur)}
-      <div class="rank-info"><div class="rank-name">${s.joueur.alias}${i===0?'<span class="badge-crown">CE MOIS</span>':''}</div><div class="rank-alias">${s.parties} parties · ${s.defaites} défaite${s.defaites>1?'s':''}</div></div>
+      <div class="rank-info"><div class="rank-name">${s.joueur.alias}${crown}</div><div class="rank-alias">${s.parties} parties · ${s.defaites} défaite${s.defaites>1?'s':''}</div></div>
       <div class="rank-val"><strong>${pct}%</strong><small>% de chance de perdre</small></div>
     </div>`;
   }).join('');
   document.getElementById('rankingMoment').innerHTML = classes.length
-    ? `<div class="ranking-head"><span style="font-size:20px;color:var(--gold);">♠</span><div><div class="ranking-head-title">Classement mensuel</div><div class="ranking-head-sub">Remis à zéro le 1er de chaque mois</div></div></div>${rows}`
-    : '<div class="loading">Aucune partie jouée ce mois-ci.</div>';
+    ? `<div class="ranking-head"><span style="font-size:20px;color:var(--gold);">♠</span><div><div class="ranking-head-title">Classement — ${moisLabel}</div><div class="ranking-head-sub">(défaites / parties) × 100</div></div></div>${rows}`
+    : `<div class="loading">Aucune partie jouée en ${moisLabel}.</div>`;
 }
 async function loadPuant() {
   const joueurs = await loadJoueurs();
@@ -721,8 +779,10 @@ function initHistoriqueFilters() {
   const mois = [...new Set(allParties.map(p => new Date(p.date).getMonth()))].sort((a,b)=>a-b);
   const selMois = document.getElementById('filterMois');
   const selAnnee = document.getElementById('filterAnnee');
+  const choixMois = selMois.value, choixAnnee = selAnnee.value;
   selMois.innerHTML = '<option value="">Tous les mois</option>' + mois.map(m => `<option value="${m}">${moisNoms[m]}</option>`).join('');
   selAnnee.innerHTML = '<option value="">Toutes les années</option>' + annees.map(a => `<option value="${a}">${a}</option>`).join('');
+  selMois.value = choixMois; selAnnee.value = choixAnnee;
 }
 async function loadHistorique() {
   if (!allParties.length) await loadAllParties();
@@ -820,6 +880,7 @@ async function goProfile(id) {
       <div>
         <div class="profile-name">${j.alias}</div>
         <div class="profile-alias">${j.prenom} ${j.nom}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:6px;">Membre depuis ${new Date(j.created_at).toLocaleDateString('fr-FR',{day:'2-digit',month:'long',year:'numeric'})}</div>
         ${j.replique?`<div class="profile-quote">« ${j.replique} »</div>`:''}
       </div>
     </div>
@@ -847,7 +908,7 @@ async function goProfile(id) {
     <div class="pstat-wide" style="margin-bottom:20px;">
       <div class="title">🔥 A eu chaud aux fesses</div>
       <div class="val">${chaudAuxFesses} fois</div>
-      <div class="desc">Nombre de parties où ce joueur dépassait 500 points… mais s'en est sorti parce qu'un autre joueur avait un score encore plus haut. Ouf.</div>
+      <div class="desc">Nombre de parties o\u00f9 ce joueur d\u00e9passait 500 points mais s\u2019en est sorti parce qu\u2019un autre joueur avait un score encore plus haut. Ouf.</div>
     </div>
 
     <div class="section-label" style="margin-bottom:12px;">5 dernières parties <span style="color:var(--muted);font-size:10px;font-weight:400;">(clique pour voir les scores)</span></div>
@@ -916,7 +977,7 @@ async function saveEditProfil() {
 async function loadNewGameForm() {
   const joueurs = await loadJoueurs();
   document.getElementById('playerCheckboxes').innerHTML = joueurs.map(j => `
-    <div class="p-check" data-id="${j.id}" onclick="togglePlayer(this)">${makeAvatar(j,24)} ${j.alias}</div>`).join('');
+    <div class="p-check" data-id="${j.id}" data-name="${j.prenom} ${j.nom}" onclick="togglePlayer(this)">${makeAvatar(j,24)} <span><strong style="font-size:13px;">${j.prenom} ${j.nom}</strong> <span style="color:var(--muted);font-size:11px;">${j.alias}</span></span></div>`).join('');
   document.getElementById('scoresSection').style.display = 'none';
   document.getElementById('scoresGrid').innerHTML = '';
 }
@@ -928,7 +989,7 @@ function updateScoreFields() {
     section.style.display = 'block';
     document.getElementById('scoresGrid').innerHTML = Array.from(selected).map(el => `
       <div class="score-item">
-        <label>${el.textContent.trim()}</label>
+        <label>${el.dataset.name || el.textContent.trim()}</label>
         <input class="form-input" type="number" data-id="${el.dataset.id}" placeholder="Score final"/>
       </div>`).join('');
   } else { section.style.display = 'none'; }
@@ -947,7 +1008,12 @@ async function validerPartie() {
   const hasNegative = joueurIds.some(id => scores[id] < 0);
   const btn = document.getElementById('btn-valider');
   btn.disabled=true; btn.textContent='Enregistrement...';
-  const { error: pe } = await sb.from('parties').insert({joueurs_ids:joueurIds, scores, perdant_id:perdantId, double_defaite:hasNegative});
+  let perdant_photo_url = null;
+  if (perdantPhoto) {
+    btn.textContent='Upload photo...';
+    perdant_photo_url = await uploadPhoto(perdantPhoto, 'perdant');
+  }
+  const { error: pe } = await sb.from('parties').insert({joueurs_ids:joueurIds, scores, perdant_id:perdantId, double_defaite:hasNegative, perdant_photo_url});
   if (pe) { toast('Erreur enregistrement.','error'); btn.disabled=false; btn.textContent='Valider la partie'; return; }
   for (const id of joueurIds) {
     const j = allJoueurs.find(x=>x.id===id); if (!j) continue;
@@ -956,7 +1022,9 @@ async function validerPartie() {
   }
   toast('Partie enregistrée !');
   btn.disabled=false; btn.textContent='Valider la partie';
-  allJoueurs=[]; allParties=[];
+  allJoueurs=[]; allParties=[]; perdantPhoto=null;
+  document.getElementById('perdantPhotoPreview').style.display='none';
+  document.getElementById('perdantPhotoPrompt').style.display='block';
   setTimeout(() => showPage('accueil'), 1200);
 }
 
@@ -967,6 +1035,14 @@ function handlePhotoSelect(input) {
   selectedPhoto = file;
   const r = new FileReader();
   r.onload = e => { document.getElementById('photoPreview').src=e.target.result; document.getElementById('photoPreview').style.display='block'; document.getElementById('photoPrompt').style.display='none'; };
+  r.readAsDataURL(file);
+}
+function handlePerdantPhoto(input) {
+  const file = input.files[0]; if (!file) return;
+  if (file.size > 5*1024*1024) { toast('Photo trop lourde (max 5 Mo).','error'); return; }
+  perdantPhoto = file;
+  const r = new FileReader();
+  r.onload = e => { document.getElementById('perdantPhotoPreview').src=e.target.result; document.getElementById('perdantPhotoPreview').style.display='block'; document.getElementById('perdantPhotoPrompt').style.display='none'; };
   r.readAsDataURL(file);
 }
 async function uploadPhoto(file, alias) {
