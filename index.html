@@ -185,6 +185,18 @@ select.form-input{cursor:pointer;}
 .footer{border-top:1px solid var(--border);padding:16px 32px;display:flex;justify-content:space-between;align-items:center;margin-top:40px;}
 .footer-text{font-size:11px;color:var(--muted);}
 
+#page-indice{text-align:center;}
+#page-indice .ranking-wrap{max-width:640px;margin:0 auto;background:none;border:none;overflow:visible;}
+.podium-row{display:flex;align-items:center;gap:.8em;padding:.6em 1em;margin:0 auto 10px;min-width:min(100%,290px);background:var(--bg3);border:1px solid var(--border);border-radius:var(--r2);text-align:left;cursor:pointer;line-height:1.3;}
+.podium-num{min-width:1.6em;text-align:center;color:var(--muted);}
+.podium-name{font-family:var(--font-display);overflow-wrap:anywhere;}
+.podium-detail{font-size:max(10px,.7em);color:var(--muted);}
+.podium-titre{font-size:max(10px,.45em);letter-spacing:.15em;color:var(--gold);}
+.podium-row strong{font-family:var(--font-display);font-size:1.3em;}
+.podium-row.p1{border:2px solid var(--gold);background:linear-gradient(135deg,#3a2f10,var(--bg3) 60%,#3a2f10);box-shadow:0 0 40px rgba(201,168,76,.35);margin-bottom:22px;}
+.podium-row.p1 .podium-name,.podium-row.p1 strong{color:var(--gold);}
+.podium-row.p2{border-color:#A0A0A0;}
+.podium-row.p3{border-color:#CD7F32;}
 @media(max-width:600px){
   .topbar{padding:0 12px;}
   .nav{padding:0 12px;}
@@ -258,6 +270,7 @@ select.form-input{cursor:pointer;}
 
 <div class="nav">
   <button class="nav-btn active" data-page="accueil" onclick="showPage('accueil')">Accueil</button>
+  <button class="nav-btn" data-page="indice" onclick="showPage('indice')">Le classement des aldultes</button>
   <button class="nav-btn" data-page="lapupuce" onclick="showPage('lapupuce')">La Pupuce</button>
   <button class="nav-btn" data-page="moment" onclick="showPage('moment')">Pas facile en ce moment</button>
   <button class="nav-btn" data-page="puant" onclick="showPage('puant')">Le plus gros puant</button>
@@ -285,6 +298,13 @@ select.form-input{cursor:pointer;}
     <button class="btn-gold" style="font-size:12px;padding:5px 12px;" onclick="showPage('historique')">Voir tout →</button>
   </div>
   <div class="history-wrap" id="homeHistory"><div class="loading"><div class="spinner"></div>Chargement...</div></div>
+</div>
+
+<!-- INDICE -->
+<div class="page" id="page-indice">
+  <div class="page-title">Le classement des aldultes ♠</div>
+  <div class="page-sub">As-tu perdu plus ou moins souvent que prévu ? 100 = la moyenne, plus c’est haut, plus tu es fort. Indice = (défaites prévues + 3) ÷ (défaites réelles + 3) × 100. Chaque partie ajoute 1 ÷ nombre de joueurs aux défaites prévues. 20 parties minimum.</div>
+  <div class="ranking-wrap" id="rankingIndice"><div class="loading">Chargement...</div></div>
 </div>
 
 <!-- LA PUPUCE -->
@@ -491,6 +511,7 @@ function showPage(id) {
   if (id === 'joueurs') resetJoueursView();
   if (id === 'nouvelle') loadNewGameForm();
   if (id === 'regles') loadRules();
+  if (id === 'indice') loadIndice();
   if (id === 'moment') { if(allParties.length) initMomentFilters(); loadMoment(); }
   if (id === 'historique') { initHistoriqueFilters(); loadHistorique(); }
   window.scrollTo(0, 0);
@@ -682,6 +703,48 @@ function buildHistRow(p, focusId, showDelete) {
     <div class="hist-players">${label}</div>
     <div style="display:flex;align-items:center;gap:8px;">${focusId ? resultBadge : badge}${delBtn}</div>
   </div>`;
+}
+
+// ---- INDICE ----
+const INDICE_BONUS = 3, INDICE_MIN = 20;
+function computeIndice(parties) {
+  const st = {};
+  parties.forEach(p => {
+    const ids = p.joueurs_ids || [];
+    ids.forEach(id => {
+      const x = st[id] || (st[id] = { parties:0, prevu:0, reel:0 });
+      x.parties++;
+      x.prevu += 1 / ids.length;
+      if (p.perdant_id === id) x.reel += p.double_defaite ? 2 : 1;
+    });
+  });
+  Object.values(st).forEach(x => x.indice = (x.prevu + INDICE_BONUS) / (x.reel + INDICE_BONUS) * 100);
+  return st;
+}
+async function loadIndice() {
+  const joueurs = await loadJoueurs();
+  const st = computeIndice(await loadAllParties());
+  const ok = j => st[j.id] && st[j.id].parties >= INDICE_MIN;
+  const classes = joueurs.filter(ok).sort((a,b) => st[b.id].indice - st[a.id].indice);
+  const rows = classes.map((j,i) => {
+    const x = st[j.id];
+    // Taille et largeur décroissantes du premier au dernier
+    const t = classes.length > 4 ? Math.max(0, i-3) / (classes.length-4) : 0;
+    const e = i < 3 ? [1.8, 1.4, 1.18][i] : 1 - 0.25*t;
+    const largeur = i < 3 ? [100, 90, 82][i] : 75 - 13*t;
+    const medaille = ['👑','🥈','🥉'][i] || (i+1);
+    return `<div class="podium-row p${i+1}" style="font-size:${14*e}px;width:${largeur}%;" onclick="goProfile('${j.id}')">
+      <span class="podium-num">${medaille}</span>${makeAvatar(j, Math.round(38*e))}
+      <div class="rank-info"><div class="podium-name">${j.alias}</div>
+        ${i===0 ? '<div class="podium-titre">LE PATRON — inclinez-vous</div>' : ''}
+        <div class="podium-detail">${x.reel} défaites pour ${x.prevu.toFixed(1)} prévues</div></div>
+      <strong>${Math.round(x.indice)}</strong>
+    </div>`;
+  }).join('');
+  const autres = joueurs.filter(j => !ok(j));
+  document.getElementById('rankingIndice').innerHTML =
+    (rows || '<div class="loading">Aucun joueur classé (20 parties minimum).</div>') +
+    (autres.length ? `<div class="unclassified-note">Pas encore classés : ${autres.map(j => `${j.alias} (${st[j.id] ? st[j.id].parties : 0}/20)`).join(', ')}</div>` : '');
 }
 
 // ---- CLASSEMENTS ----
